@@ -1,9 +1,9 @@
 {
     "extName": {
-        "message": "GlobalFavorites"
+        "message": "Web Bookmarks"
     },
     "extDesc": {
-        "message": "Salva rapidamente i preferiti nella tua app GlobalFavorites."
+        "message": "Salva rapidamente i preferiti nella tua app Web Bookmarks."
     },
     "settings": {
         "message": "Impostazioni"
@@ -100,9 +100,6 @@
     },
     "saveFailed": {
         "message": "Salvataggio fallito: "
-    },
-    "networkError": {
-        "message": "Errore di rete"
     },
     "unknownError": {
         "message": "Errore sconosciuto"

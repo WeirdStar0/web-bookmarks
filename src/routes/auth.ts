@@ -51,7 +51,7 @@ async function createInitialPassword(env: Bindings, db: D1Database, password: st
     const inserted = await db.prepare('INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)')
         .bind('password', value)
         .run();
-    return Number(inserted.meta.changes) === 1;
+    return Number(inserted.meta.changes ?? 0) > 0;
 }
 
 export function registerAuthRoutes(app: ApiApp) {
@@ -92,27 +92,35 @@ export function registerAuthRoutes(app: ApiApp) {
             return c.json(err(ErrCode.INVALID_CREDENTIALS, 'Invalid credentials'), 401);
         }
 
-        if (username === dbUser) {
-            const verdict = await verifyStoredPassword(c.env, dbPass, password);
-            if (verdict.ok) {
-                // Legacy v1/v2 hashes rely on the conditional upgrade write to
-                // detect a credential change racing this login, so a lost race
-                // aborts them. v3/v4 keep their session in that race because a
-                // real credential change also rotates the session version and
-                // setAuthCookie re-checks it below.
-                const isLegacyFormat = !dbPass.startsWith('v3:') && !dbPass.startsWith('v4:');
-                let migrated = false;
-                if (verdict.needsUpgrade) {
-                    const outcome = await upgradeStoredPasswordIfUnchanged(c.env, c.env.DB, dbPass, password, verdict.upgradeFactor);
-                    if (outcome === 'applied') migrated = true;
-                    if (outcome === 'unchanged' && isLegacyFormat) {
-                        return c.json(err(ErrCode.INVALID_CREDENTIALS, 'Invalid credentials'), 401);
-                    }
+        // Always run the stored-password verification, even when the username
+        // does not match, and only afterwards combine it with the username
+        // check. Returning early on a username mismatch skipped the PBKDF2
+        // derivation entirely (~4 ms at the default 25k factor on this
+        // hardware), which made response time a reliable username oracle.
+        //
+        // Verifying against the REAL stored hash keeps the cost identical by
+        // construction: the work factor is whatever the stored hash says, so no
+        // separately maintained dummy hash can drift from the configured factor
+        // or from a legacy hash's own iteration count.
+        const verdict = await verifyStoredPassword(c.env, dbPass, password);
+
+        if (username === dbUser && verdict.ok) {
+            // Legacy v1/v2 hashes rely on the conditional upgrade write to
+            // detect a credential change racing this login, so a lost race
+            // aborts them. v3/v4 keep their session in that race because a
+            // real credential change also rotates the session version and
+            // setAuthCookie re-checks it below.
+            const isLegacyFormat = !dbPass.startsWith('v3:') && !dbPass.startsWith('v4:');
+            let migrated = false;
+            if (verdict.needsUpgrade) {
+                const outcome = await upgradeStoredPasswordIfUnchanged(c.env, c.env.DB, dbPass, password, verdict.upgradeFactor);
+                if (outcome === 'applied') migrated = true;
+                if (outcome === 'unchanged' && isLegacyFormat) {
+                    return c.json(err(ErrCode.INVALID_CREDENTIALS, 'Invalid credentials'), 401);
                 }
-                if (await setAuthCookie(c, config.sessionMaxAge, sessionVersionAtVerificationStart, config.allowedExtensionOrigins)) {
-                    return c.json({ success: true, ...(migrated ? { migrated: true } : {}) });
-                }
-                return c.json(err(ErrCode.INVALID_CREDENTIALS, 'Invalid credentials'), 401);
+            }
+            if (await setAuthCookie(c, config.sessionMaxAge, sessionVersionAtVerificationStart, config.allowedExtensionOrigins)) {
+                return c.json({ success: true, ...(migrated ? { migrated: true } : {}) });
             }
         }
         return c.json(err(ErrCode.INVALID_CREDENTIALS, 'Invalid credentials'), 401);

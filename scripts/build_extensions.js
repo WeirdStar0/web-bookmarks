@@ -19,7 +19,15 @@ const BROWSERS = {
             browser_specific_settings: {
                 gecko: {
                     id: "web-bookmarks@weirdstar.net", // Example ID, user might need to change
-                    strict_min_version: "109.0"
+                    // The extension relies on manifest.optional_host_permissions
+                    // to request per-server access at runtime. Firefox only
+                    // supports that key from 128 onward (MDN browser-compat-data;
+                    // Chrome 102, Safari 15.5). The manifest declares NO
+                    // install-time host_permissions, so on Firefox 109-127
+                    // permissions.request() cannot grant access to an origin that
+                    // was never declared and the popup is permanently stuck on
+                    // "Permission for this server was not granted."
+                    strict_min_version: "128.0"
                 }
             }
         }

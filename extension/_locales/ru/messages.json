@@ -1,9 +1,9 @@
 {
     "extName": {
-        "message": "GlobalFavorites"
+        "message": "Web Bookmarks"
     },
     "extDesc": {
-        "message": "Быстро сохраняйте закладки в приложение GlobalFavorites."
+        "message": "Быстро сохраняйте закладки в приложение Web Bookmarks."
     },
     "settings": {
         "message": "Настройки"
@@ -100,9 +100,6 @@
     },
     "saveFailed": {
         "message": "Ошибка сохранения: "
-    },
-    "networkError": {
-        "message": "Ошибка сети"
     },
     "unknownError": {
         "message": "Неизвестная ошибка"

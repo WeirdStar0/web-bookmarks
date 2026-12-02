@@ -95,14 +95,14 @@
     "pleaseSelectFolder": {
         "message": "请选择文件夹"
     },
+    "language": {
+        "message": "语言"
+    },
     "saveSuccess": {
         "message": "保存成功"
     },
     "saveFailed": {
         "message": "保存失败: "
-    },
-    "networkError": {
-        "message": "网络错误"
     },
     "unknownError": {
         "message": "未知错误"

@@ -95,14 +95,14 @@
     "pleaseSelectFolder": {
         "message": "フォルダを選択してください"
     },
+    "language": {
+        "message": "言語"
+    },
     "saveSuccess": {
         "message": "保存しました"
     },
     "saveFailed": {
         "message": "保存失敗: "
-    },
-    "networkError": {
-        "message": "ネットワークエラー"
     },
     "unknownError": {
         "message": "予期せぬエラー"

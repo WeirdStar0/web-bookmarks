@@ -1,9 +1,9 @@
 {
     "extName": {
-        "message": "GlobalFavorites"
+        "message": "Web Bookmarks"
     },
     "extDesc": {
-        "message": "Speichern Sie Lesezeichen schnell in Ihrer GlobalFavorites-App."
+        "message": "Speichern Sie Lesezeichen schnell in Ihrer Web Bookmarks-App."
     },
     "settings": {
         "message": "Einstellungen"
@@ -100,9 +100,6 @@
     },
     "saveFailed": {
         "message": "Speichern fehlgeschlagen: "
-    },
-    "networkError": {
-        "message": "Netzwerkfehler"
     },
     "unknownError": {
         "message": "Unbekannter Fehler"

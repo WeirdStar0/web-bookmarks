@@ -95,14 +95,14 @@
     "pleaseSelectFolder": {
         "message": "Please select a folder"
     },
+    "language": {
+        "message": "Language"
+    },
     "saveSuccess": {
         "message": "Saved successfully"
     },
     "saveFailed": {
         "message": "Save failed: "
-    },
-    "networkError": {
-        "message": "Network error"
     },
     "unknownError": {
         "message": "Unknown error"

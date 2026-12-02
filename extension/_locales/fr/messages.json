@@ -1,9 +1,9 @@
 {
     "extName": {
-        "message": "GlobalFavorites"
+        "message": "Web Bookmarks"
     },
     "extDesc": {
-        "message": "Enregistrez rapidement des favoris dans votre application GlobalFavorites."
+        "message": "Enregistrez rapidement des favoris dans votre application Web Bookmarks."
     },
     "settings": {
         "message": "Paramètres"
@@ -100,9 +100,6 @@
     },
     "saveFailed": {
         "message": "Échec de l'enregistrement : "
-    },
-    "networkError": {
-        "message": "Erreur réseau"
     },
     "unknownError": {
         "message": "Erreur inconnue"

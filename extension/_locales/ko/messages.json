@@ -95,14 +95,14 @@
     "pleaseSelectFolder": {
         "message": "폴더를 선택하세요"
     },
+    "language": {
+        "message": "언어"
+    },
     "saveSuccess": {
         "message": "저장 성공"
     },
     "saveFailed": {
         "message": "저장 실패: "
-    },
-    "networkError": {
-        "message": "네트워크 오류"
     },
     "unknownError": {
         "message": "알 수 없는 오류"

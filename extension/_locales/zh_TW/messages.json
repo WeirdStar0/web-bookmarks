@@ -95,14 +95,14 @@
     "pleaseSelectFolder": {
         "message": "請選擇資料夾"
     },
+    "language": {
+        "message": "語言"
+    },
     "saveSuccess": {
         "message": "儲存成功"
     },
     "saveFailed": {
         "message": "儲存失敗: "
-    },
-    "networkError": {
-        "message": "網路錯誤"
     },
     "unknownError": {
         "message": "未知錯誤"

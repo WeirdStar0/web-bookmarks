@@ -512,7 +512,18 @@ npm run db:migrate:remote
 
 `npm run dev`、`npm test` 和 `npm run deploy` 前都会自动先生成这些前端资产。
 
-建议把 `npm run check` 当成提交前和部署前的标准质量门。它会串行执行前端资产生成、TypeScript 检查、ESLint 和测试。
+建议把 `npm run check` 当成提交前和部署前的标准质量门。它按顺序执行：
+
+1. **生成物漂移检查**（`check:assets`）—— 重新生成三个前端资产并与已提交内容逐字节比对。**必须排在构建之前**，否则构建会先把文件刷新，比对就失去意义。
+2. 前端资产生成 + `tsc --noEmit`
+3. ESLint
+4. Vitest 测试
+5. 迁移文件集检查（`check:migrations`）
+6. **Schema 完整性检查**（`check:schema`）—— 用真实 SQLite 引擎加载 `migrations/001–013`、`INIT_SQL` 和 `schema.sql`，比对三者的表/列/索引/触发器定义，并实测目录深度、环路、同级重名唯一性、软删除级联、活动父级存在性、幂等键唯一性等不变量。这一步不依赖网络与 Cloudflare 凭据。
+7. 生产配置门禁自检（`test:deploy-config`）
+8. 扩展检查（`check:extension`）—— 11 语言词条双向比对、UI 引用键可达性、品牌一致性、Firefox 最低版本与所用 manifest 键的兼容性、构建产物与源目录一致性
+
+> 说明：Vitest 跑在 `tests/helpers.ts` 的 `MockD1Database` 上，它是对 SQL 文本的分发桩，**不执行触发器、唯一索引与排序规则**。数据库层不变量由第 6 步在真实引擎上验证；两层互补，缺一不可。
 
 ---
 

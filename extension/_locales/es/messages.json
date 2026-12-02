@@ -95,14 +95,14 @@
     "pleaseSelectFolder": {
         "message": "Por favor seleccione una carpeta"
     },
+    "language": {
+        "message": "Idioma"
+    },
     "saveSuccess": {
         "message": "Guardado exitosamente"
     },
     "saveFailed": {
         "message": "Fallo al guardar: "
-    },
-    "networkError": {
-        "message": "Error de red"
     },
     "unknownError": {
         "message": "Error desconocido"

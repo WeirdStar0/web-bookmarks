@@ -503,7 +503,18 @@ Source ownership is:
 
 `npm run dev`, `npm test`, and `npm run deploy` regenerate these assets automatically first.
 
-Use `npm run check` as the pre-commit and pre-deploy quality gate. It runs asset generation, TypeScript, ESLint, and tests in sequence.
+Use `npm run check` as the pre-commit and pre-deploy quality gate. It runs, in order:
+
+1. **Generated-asset drift check** (`check:assets`) — rebuilds the three frontend bundles and compares them byte-for-byte with the committed files. It **must** run before the build, otherwise the build refreshes the files and the comparison becomes vacuous.
+2. Frontend asset generation + `tsc --noEmit`
+3. ESLint
+4. Vitest
+5. Migration file-set check (`check:migrations`)
+6. **Schema integrity check** (`check:schema`) — loads `migrations/001–013`, `INIT_SQL` and `schema.sql` into a real SQLite engine, compares their tables/columns/indexes/triggers, and exercises the invariants (folder depth, cycles, active-sibling uniqueness, soft-delete cascade, active-parent existence, idempotency-key uniqueness). Needs no network or Cloudflare credentials.
+7. Production config gate self-test (`test:deploy-config`)
+8. Extension check (`check:extension`) — bidirectional locale key comparison, reachability of every key the UI references, brand consistency, Firefox minimum version vs. the manifest keys in use, and built artifacts matching the source tree
+
+> Note: Vitest runs against `MockD1Database` in `tests/helpers.ts`, a SQL-text dispatcher that does **not** execute triggers, unique indexes or collations. Database-layer invariants are verified on a real engine by step 6; the two layers are complementary.
 
 ---
 

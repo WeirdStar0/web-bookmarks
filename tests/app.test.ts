@@ -18,6 +18,7 @@ describe('P0 regression coverage', () => {
 // Domain suites: each file self-contained with its own env harness.
 import './suites/folders.suite';
 import './suites/auth.suite';
+import './suites/logintiming.suite';
 import './suites/init.suite';
 import './suites/frontend.suite';
 import './suites/import.suite';
@@ -41,6 +42,7 @@ import './suites/logout.suite';
 import './suites/race.suite';
 import './suites/race2.suite';
 import './suites/search.suite';
+import './suites/searchfidelity.suite';
 import './suites/validation.suite';
 import './suites/ratelimitlogin.suite';
 import './suites/importsize.suite';
