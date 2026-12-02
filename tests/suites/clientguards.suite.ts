@@ -183,4 +183,41 @@ describe('client guards', () => {
         const rows = state.sidebarFolders as Array<Record<string, any>>;
         expect(rows).toEqual([]);
     });
+
+    it('shows error toast and keeps modal open when createFolder fails with 409', async () => {
+        const state = createAppState();
+        (globalThis as any).window.translations = {
+            toast: { processing: 'Processing...', operationFailed: 'Operation failed' },
+        };
+        const toasts: Array<{ message: string; type: string }> = [];
+        state.showToast = (message: string, type = 'success') => {
+            toasts.push({ message, type });
+        };
+        state.showFolderModal = true;
+        state.newFolderName = 'Duplicate';
+        state.submitJson = async () => {
+            throw new Error('A folder with this name already exists here');
+        };
+
+        await state.createFolder();
+
+        expect(state.showFolderModal).toBe(true);
+        expect(state.isLoading).toBe(false);
+        expect(state.isOperationPending).toBe(false);
+        expect(toasts).toEqual([{ message: 'A folder with this name already exists here', type: 'error' }]);
+    });
+
+    it('clears file input when cancelling import confirmation modal', () => {
+        const state = createAppState();
+        (globalThis as any).window.translations = { modals: { importConfirm: 'Confirm import?' } };
+        const fakeEvent = { target: { files: [{ name: 'bookmarks.html' }], value: 'C:\\fakepath\\bookmarks.html' } };
+
+        state.importBookmarks(fakeEvent);
+        expect(state.showConfirmModal).toBe(true);
+
+        state.closeModal('showConfirmModal');
+
+        expect(state.showConfirmModal).toBe(false);
+        expect(fakeEvent.target.value).toBe('');
+    });
 });

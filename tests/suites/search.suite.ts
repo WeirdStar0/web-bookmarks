@@ -120,6 +120,6 @@ describe('search', () => {
         }), env);
 
         expect(response.status).toBe(200);
-        expect(await response.json()).toMatchObject({ bookmarks: [] });
+        expect(await response.json()).toMatchObject({ folders: [], bookmarks: [] });
     });
 });

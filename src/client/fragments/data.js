@@ -122,7 +122,10 @@ async loadData(options = {}) {
         if (error?.message !== 'Unauthorized') {
             console.error('Folder data load failed:', error);
             this.showToast(error?.message || window.translations.toast.networkError, 'error');
-            if (this.currentFolderId === folderId && this.currentFolderId !== this._loadedFolderId) {
+            if (folderId !== null && error?.message?.includes('Folder not found')) {
+                this.currentFolderId = null;
+                this._loadedFolderId = null;
+            } else if (this.currentFolderId === folderId && this.currentFolderId !== this._loadedFolderId) {
                 this.currentFolderId = this._loadedFolderId;
             }
         }

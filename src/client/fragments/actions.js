@@ -70,13 +70,19 @@ async createFolder() {
     if (!this.newFolderName) return;
 
     await this.withLoading(async () => {
-        if (this.editMode) {
-            await this.submitJson('/api/folders/' + this.editingId, { name: this.newFolderName, parent_id: this.newFolderParentId }, 'PUT');
-        } else {
-            await this.submitJson('/api/folders', { name: this.newFolderName, parent_id: this.newFolderParentId });
+        try {
+            if (this.editMode) {
+                await this.submitJson('/api/folders/' + this.editingId, { name: this.newFolderName, parent_id: this.newFolderParentId }, 'PUT');
+            } else {
+                await this.submitJson('/api/folders', { name: this.newFolderName, parent_id: this.newFolderParentId });
+            }
+            this.closeModal('showFolderModal');
+            await this.loadData();
+        } catch (e) {
+            if (e?.message !== 'Unauthorized') {
+                this.showToast(e?.message || window.translations.toast.operationFailed, 'error');
+            }
         }
-        this.closeModal('showFolderModal');
-        await this.loadData();
     });
 },
 
@@ -112,23 +118,29 @@ async createBookmark() {
     if (!this.newBookmarkUrl) return;
 
     await this.withLoading(async () => {
-        if (this.editMode) {
-            await this.submitJson('/api/bookmarks/' + this.editingId, {
-                title: this.newBookmarkTitle || this.newBookmarkUrl,
-                url: this.newBookmarkUrl,
-                description: this.newBookmarkDescription || null,
-                folder_id: this.newBookmarkFolderId,
-            }, 'PUT');
-        } else {
-            await this.submitJson('/api/bookmarks', {
-                title: this.newBookmarkTitle || this.newBookmarkUrl,
-                url: this.newBookmarkUrl,
-                description: this.newBookmarkDescription || null,
-                folder_id: this.newBookmarkFolderId,
-            });
+        try {
+            if (this.editMode) {
+                await this.submitJson('/api/bookmarks/' + this.editingId, {
+                    title: this.newBookmarkTitle || this.newBookmarkUrl,
+                    url: this.newBookmarkUrl,
+                    description: this.newBookmarkDescription || null,
+                    folder_id: this.newBookmarkFolderId,
+                }, 'PUT');
+            } else {
+                await this.submitJson('/api/bookmarks', {
+                    title: this.newBookmarkTitle || this.newBookmarkUrl,
+                    url: this.newBookmarkUrl,
+                    description: this.newBookmarkDescription || null,
+                    folder_id: this.newBookmarkFolderId,
+                });
+            }
+            this.closeModal('showBookmarkModal');
+            await this.loadData();
+        } catch (e) {
+            if (e?.message !== 'Unauthorized') {
+                this.showToast(e?.message || window.translations.toast.operationFailed, 'error');
+            }
         }
-        this.closeModal('showBookmarkModal');
-        await this.loadData();
     });
 },
 
@@ -197,10 +209,16 @@ goToAllBookmarks() {
     this.mobileMenuOpen = false;
 },
 
-goToTrash() {
+async goToTrash() {
     this.currentView = 'trash';
-    this.loadTrash();
     this.mobileMenuOpen = false;
+    try {
+        await this.loadTrash();
+    } catch (e) {
+        if (e?.message !== 'Unauthorized') {
+            this.showToast(e?.message || window.translations.toast.networkError, 'error');
+        }
+    }
 },
 
 async updateSettings() {
@@ -255,22 +273,29 @@ setLanguage(lang) {
 },
 
 showToast(message, type = 'success') {
+    if (this._toastTimer) {
+        clearTimeout(this._toastTimer);
+        this._toastTimer = null;
+    }
     this.toast = { show: true, message, type };
-    setTimeout(() => {
+    this._toastTimer = setTimeout(() => {
         this.toast.show = false;
+        this._toastTimer = null;
     }, 3000);
 },
 
-confirmAction(message, callback) {
+confirmAction(message, callback, onCancel = null) {
     this.rememberModalFocus();
     this.confirmMessage = message;
     this.confirmCallback = callback;
+    this.confirmCancelCallback = onCancel;
     this.showConfirmModal = true;
 },
 
 async executeConfirm() {
     const callback = this.confirmCallback;
     this.confirmCallback = null;
+    this.confirmCancelCallback = null;
     this.closeModal('showConfirmModal');
     if (!callback) return;
 

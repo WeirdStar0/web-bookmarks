@@ -85,7 +85,7 @@ export function registerDataRoutes(app: ApiApp) {
             if (!await sessionCheck) {
                 return c.json(err(ErrCode.UNAUTHORIZED, 'Unauthorized'), 401);
             }
-            return c.json({ bookmarks: [] });
+            return c.json({ folders: [], bookmarks: [] });
         }
         if (query.length > MAX_SEARCH_QUERY_LENGTH) {
             // Reject revoked sessions before revealing validation results, so

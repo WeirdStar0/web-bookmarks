@@ -1,4 +1,5 @@
 import type { D1Database } from '@cloudflare/workers-types';
+import { isActiveFolderSiblingConflict } from '../utils/common';
 
 async function getFolderSubtreeIds(db: D1Database, folderId: number, deletedState?: 0 | 1) {
     let sql: string;
@@ -49,7 +50,7 @@ async function markFolderSubtreeDeleted(db: D1Database, folderId: number, isDele
             SET is_deleted = 1
             WHERE id = ? AND is_deleted = 0
         `).bind(folderId).run();
-        return Number(deleted.meta.changes ?? 0) === 1;
+        return Number(deleted.meta.changes ?? 0) > 0;
     }
 
     // Restoration is deliberately parent-before-child because soft-delete
@@ -82,14 +83,14 @@ async function markFolderSubtreeDeleted(db: D1Database, folderId: number, isDele
     ]));
 
     const results = await db.batch(batch);
-    return Number(results[0]?.meta.changes ?? 0) === 1;
+    return Number(results[0]?.meta.changes ?? 0) > 0;
 }
 
 export async function softDeleteFolderSubtree(db: D1Database, folderId: number) {
     return markFolderSubtreeDeleted(db, folderId, 1);
 }
 
-export type RestoreFolderResult = 'ok' | 'not_found_in_trash' | 'parent_folder_in_trash';
+export type RestoreFolderResult = 'ok' | 'not_found_in_trash' | 'parent_folder_in_trash' | 'folder_exists';
 
 export async function restoreFolderSubtreeFromTrash(db: D1Database, folderId: number): Promise<RestoreFolderResult> {
     const folder = await db.prepare('SELECT id, parent_id FROM folders WHERE id = ? AND is_deleted = 1')
@@ -108,7 +109,15 @@ export async function restoreFolderSubtreeFromTrash(db: D1Database, folderId: nu
         }
     }
 
-    const restored = await markFolderSubtreeDeleted(db, folderId, 0);
+    let restored = false;
+    try {
+        restored = await markFolderSubtreeDeleted(db, folderId, 0);
+    } catch (error) {
+        if (isActiveFolderSiblingConflict(error)) {
+            return 'folder_exists';
+        }
+        throw error;
+    }
     if (restored) return 'ok';
 
     // State may have changed between the preflight and the guarded batch.
@@ -205,7 +214,7 @@ export async function restoreBookmarkFromTrash(db: D1Database, bookmarkId: numbe
             OR EXISTS (SELECT 1 FROM folders WHERE id = bookmarks.folder_id AND is_deleted = 0)
           )
     `).bind(bookmarkId).run();
-    if (Number(restored.meta.changes) === 1) return 'ok';
+    if (Number(restored.meta.changes ?? 0) > 0) return 'ok';
 
     // The bookmark or its parent changed after the preflight read. Re-check
     // the current state so callers receive a controlled race result rather
@@ -229,7 +238,7 @@ export async function permanentlyDeleteBookmarkFromTrash(db: D1Database, bookmar
     const deleted = await db.prepare('DELETE FROM bookmarks WHERE id = ? AND is_deleted = 1')
         .bind(bookmarkId)
         .run();
-    return Number(deleted.meta.changes) === 1;
+    return Number(deleted.meta.changes ?? 0) > 0;
 }
 
 export async function emptyTrash(db: D1Database) {

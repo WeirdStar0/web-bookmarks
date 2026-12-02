@@ -46,14 +46,25 @@ a:focus-visible,
 }
 
 /* Reveal card actions for keyboard and touch users, not only mouse hover. */
-.group:focus-within > .group-hover\\:opacity-100 {
+.group:focus-within > .group-hover\:opacity-100 {
     opacity: 1;
+    pointer-events: auto;
 }
 
 @media (hover: none) {
-    .group > .group-hover\\:opacity-100 {
+    .group > .group-hover\:opacity-100 {
         opacity: 1;
+        pointer-events: auto;
     }
+}
+
+.no-scrollbar {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+    display: none;
 }
 
 /* Unified loading indicator. Keep live progress independent from utility classes. */

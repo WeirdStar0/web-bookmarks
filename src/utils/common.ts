@@ -261,7 +261,7 @@ export async function upgradeStoredPasswordIfUnchanged(
         const updated = await db.prepare('UPDATE settings SET value = ? WHERE key = ? AND value = ?')
             .bind(value, 'password', expectedStoredValue)
             .run();
-        return Number(updated.meta.changes) === 1 ? 'applied' : 'unchanged';
+        return Number(updated.meta.changes ?? 0) > 0 ? 'applied' : 'unchanged';
     } catch (error) {
         console.warn('Password hash upgrade skipped:', error instanceof Error ? error.message : error);
         return 'failed';
@@ -400,6 +400,12 @@ export async function rotateSessionVersion(db: D1Database): Promise<string> {
 /** 统一的错误响应格式：{ error: 错误代码, message: 人类可读信息 } */
 export function err(code: string, message: string) {
     return { error: code, message };
+}
+
+export function isActiveFolderSiblingConflict(error: unknown): boolean {
+    const message = error instanceof Error ? error.message : String(error);
+    return message.includes('idx_folders_active_sibling_name')
+        || /unique constraint failed: .*folders/i.test(message);
 }
 
 /** 错误代码常量，避免散落 magic string */

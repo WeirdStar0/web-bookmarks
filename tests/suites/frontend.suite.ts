@@ -353,6 +353,16 @@ describe('frontend', () => {
         expect(appCssAssetSource).toContain('@keyframes loading-spinner-rotate');
         expect(appCssAssetSource).toContain('animation-iteration-count:infinite');
         expect(appCssAssetSource).toContain('animation-play-state:running');
+        expect(appCssAssetSource).toContain('.group-hover\\:opacity-100');
+        expect(appCssAssetSource).not.toContain('.group-hover\\\\:opacity-100');
+        expect(appCssAssetSource).toContain('.no-scrollbar');
+    });
+
+    it('main dashboard markup has balanced div tags', () => {
+        const rendered = main({ ...en, lang: 'en' });
+        const opens = rendered.match(/<div\b/g)?.length ?? 0;
+        const closes = rendered.match(/<\/div>/g)?.length ?? 0;
+        expect(opens).toBe(closes);
     });
 
     it('generated vendor asset is fully expanded', () => {

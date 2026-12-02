@@ -1,6 +1,6 @@
 import * as s from '../utils/schemas';
 import { softDeleteFolderSubtree } from '../services/trash';
-import { err, ErrCode } from '../utils/common';
+import { err, ErrCode, isActiveFolderSiblingConflict } from '../utils/common';
 import type { ApiApp } from './types';
 
 const MAX_FOLDER_DEPTH = 12;
@@ -10,12 +10,6 @@ const REORDER_QUERY_CHUNK = 90;
 
 type DepthRow = { depth: number | null };
 type CountRow = { count: number };
-
-function isActiveFolderSiblingConflict(error: unknown): boolean {
-    const message = error instanceof Error ? error.message : String(error);
-    return message.includes('idx_folders_active_sibling_name')
-        || /unique constraint failed: .*folders/i.test(message);
-}
 
 async function getFolderDepth(db: D1Database, folderId: number): Promise<number> {
     const row = await db.prepare(`
@@ -143,7 +137,7 @@ export function registerFolderRoutes(app: ApiApp) {
             ).bind(index, id, expectedParentId ?? null);
         });
         const results = await c.env.DB.batch(batch);
-        if (results.some((mutation) => Number(mutation.meta.changes ?? 0) !== 1)) {
+        if (results.some((mutation) => Number(mutation.meta.changes ?? 0) === 0)) {
             return c.json(err(ErrCode.REORDER_INVALID, 'Folder reorder changed while processing'), 409);
         }
         return c.json({ success: true });

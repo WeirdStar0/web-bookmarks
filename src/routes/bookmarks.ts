@@ -115,7 +115,7 @@ export function registerBookmarkRoutes(app: ApiApp) {
                 ).bind(index, id, expectedFolderId ?? null);
             });
             const results = await c.env.DB.batch(batch);
-            if (results.some((mutation) => Number(mutation.meta.changes ?? 0) !== 1)) {
+            if (results.some((mutation) => Number(mutation.meta.changes ?? 0) === 0)) {
                 return c.json(err(ErrCode.REORDER_INVALID, 'Bookmark reorder changed while processing'), 409);
             }
             return c.json({ success: true });

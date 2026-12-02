@@ -75,6 +75,36 @@ test('critical browser journey works without Alpine or CSP errors', async ({ pag
     // Exercise the trash view switch.
     await alpineClick(page, 'goToTrash()').click();
 
+    // Return home, delete the folder, verify it moves to trash, restore it, delete again, and permanently delete it.
+    await alpineClick(page, 'goToAllBookmarks()').click();
+    const folderCard = page.locator('.folder-item', { hasText: 'E2E Folder' }).first();
+    await expect(folderCard).toBeVisible();
+    await folderCard.hover();
+    await folderCard.locator('button[\\@click\\.stop="deleteFolder(folder.id)"]').click();
+    await alpineClick(page, 'executeConfirm()').click();
+    await expect(folderCard).toBeHidden();
+
+    await alpineClick(page, 'goToTrash()').click();
+    const trashedFolderCard = page.locator('.folder-item', { hasText: 'E2E Folder' }).first();
+    await expect(trashedFolderCard).toBeVisible();
+    await trashedFolderCard.hover();
+    await trashedFolderCard.locator('button[\\@click\\.stop="restoreFolder(folder.id)"]').click();
+    await expect(trashedFolderCard).toBeHidden();
+
+    await alpineClick(page, 'goToAllBookmarks()').click();
+    await expect(folderCard).toBeVisible();
+    await folderCard.hover();
+    await folderCard.locator('button[\\@click\\.stop="deleteFolder(folder.id)"]').click();
+    await alpineClick(page, 'executeConfirm()').click();
+    await expect(folderCard).toBeHidden();
+
+    await alpineClick(page, 'goToTrash()').click();
+    await expect(trashedFolderCard).toBeVisible();
+    await trashedFolderCard.hover();
+    await trashedFolderCard.locator('button[\\@click\\.stop="permanentDeleteFolder(folder.id)"]').click();
+    await alpineClick(page, 'executeConfirm()').click();
+    await expect(trashedFolderCard).toBeHidden();
+
     const cspViolations = await page.evaluate(() => window.__cspViolations);
     expect(cspViolations, 'CSP violations').toEqual([]);
     expect(pageErrors, 'uncaught browser errors').toEqual([]);

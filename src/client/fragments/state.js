@@ -53,6 +53,7 @@ settingsMenuOpen: false,
 showConfirmModal: false,
 confirmMessage: '',
 confirmCallback: null,
+confirmCancelCallback: null,
 
 darkMode: localStorage.getItem('darkMode') === 'true',
 
@@ -70,4 +71,5 @@ t: window.translations,
     _authCheckVersion: 0,
     _searchRequestVersion: 0,
     _searchTimer: null,
+    _toastTimer: null,
     _modalReturnFocus: null

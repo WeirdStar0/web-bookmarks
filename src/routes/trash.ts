@@ -27,6 +27,9 @@ export function registerTrashRoutes(app: ApiApp) {
         if (result === 'parent_folder_in_trash') {
             return c.json(err(ErrCode.PARENT_IN_TRASH, 'Parent folder is still in trash'), 409);
         }
+        if (result === 'folder_exists') {
+            return c.json(err(ErrCode.FOLDER_EXISTS, 'A folder with this name already exists here'), 409);
+        }
         return c.json({ success: true });
     });
 

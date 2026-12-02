@@ -31,6 +31,52 @@ export function normalizeSql(sql: string) {
     return sql.replace(/\s+/g, ' ').trim();
 }
 
+/**
+ * SQLite's default BINARY collation compares raw bytes. JavaScript's
+ * String.prototype.localeCompare() uses locale rules and therefore orders
+ * differently for mixed-case ASCII (mock: apple, Mango, Zebra / SQLite:
+ * Mango, Zebra, apple). Using the wrong comparator made ordering assertions
+ * describe behaviour production does not have.
+ */
+export function compareBinary(a: string, b: string): number {
+    if (a === b) return 0;
+    return a < b ? -1 : 1;
+}
+
+/**
+ * Translate a SQL LIKE pattern (already bound, with `%`, `_` and `ESCAPE '\'`)
+ * into a RegExp that mirrors SQLite semantics:
+ *   - `%` matches any sequence, `_` matches exactly one character;
+ *   - the escape character makes the next character literal;
+ *   - matching is case-insensitive for ASCII (SQLite's default), which plain
+ *     String.prototype.includes() does not reproduce.
+ */
+export function sqliteLikeToRegExp(pattern: string, escape = '\\'): RegExp {
+    let source = '';
+    for (let i = 0; i < pattern.length; i += 1) {
+        const char = pattern[i];
+        if (char === escape && i + 1 < pattern.length) {
+            i += 1;
+            source += pattern[i].replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        } else if (char === '%') {
+            source += '[\\s\\S]*';
+        } else if (char === '_') {
+            source += '[\\s\\S]';
+        } else {
+            source += char.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        }
+    }
+    return new RegExp(`^${source}$`, 'i');
+}
+
+/** Extract the search term from a bound `%term%` LIKE pattern. */
+export function likeTermFromPattern(pattern: string): string {
+    return pattern.slice(1, -1)
+        .replace(/\\%/g, '%')
+        .replace(/\\_/g, '_')
+        .replace(/\\\\/g, '\\');
+}
+
 export function toNullableNumber(value: unknown) {
     if (value === null || value === undefined) {
         return null;
@@ -89,12 +135,28 @@ export class MockD1Database {
         // write regardless of how many statements it contains.
         this.writeQueryCount += 1;
         this.inBatch = true;
+        const folderSnapshot = this.folders.map((item) => ({ ...item }));
+        const bookmarkSnapshot = this.bookmarks.map((item) => ({ ...item }));
+        const settingsSnapshot = new Map(this.settings);
+        const clientRequestIdsSnapshot = new Map(this.clientRequestIds);
+        const migrationsSnapshot = [...this.migrations];
+        const folderIdSnapshot = this.folderId;
+        const bookmarkIdSnapshot = this.bookmarkId;
         try {
             const results = [];
             for (const statement of statements) {
                 results.push(await statement.run());
             }
             return results;
+        } catch (error) {
+            this.folders = folderSnapshot;
+            this.bookmarks = bookmarkSnapshot;
+            this.settings = settingsSnapshot;
+            this.clientRequestIds = clientRequestIdsSnapshot;
+            this.migrations = migrationsSnapshot;
+            this.folderId = folderIdSnapshot;
+            this.bookmarkId = bookmarkIdSnapshot;
+            throw error;
         } finally {
             this.inBatch = false;
         }
@@ -298,7 +360,7 @@ export class MockD1Database {
             return {
                 results: this.folders
                     .filter((item) => item.is_deleted === 0)
-                    .sort((a, b) => (a.sort_order - b.sort_order) || a.name.localeCompare(b.name)) as T[],
+                    .sort((a, b) => (a.sort_order - b.sort_order) || compareBinary(a.name, b.name)) as T[],
             };
         }
 
@@ -306,50 +368,82 @@ export class MockD1Database {
             return {
                 results: this.bookmarks
                     .filter((item) => item.is_deleted === 0)
-                    .sort((a, b) => (a.sort_order - b.sort_order) || a.created_at.localeCompare(b.created_at)) as T[],
+                    .sort((a, b) => (a.sort_order - b.sort_order) || compareBinary(a.created_at, b.created_at)) as T[],
             };
         }
 
-        if (normalized.startsWith('SELECT * FROM folders WHERE is_deleted = 1 ORDER BY name')) {
+        if (normalized.startsWith('SELECT * FROM folders WHERE is_deleted = 1 ORDER BY name')
+            || normalized.startsWith('SELECT id, name, parent_id, sort_order, is_deleted, created_at, updated_at FROM folders WHERE is_deleted = 1 ORDER BY name')) {
             return {
                 results: this.folders
                     .filter((item) => item.is_deleted === 1)
-                    .sort((a, b) => a.name.localeCompare(b.name)) as T[],
+                    .sort((a, b) => compareBinary(a.name, b.name)) as T[],
             };
         }
 
-        if (normalized.startsWith('SELECT * FROM bookmarks WHERE is_deleted = 1 ORDER BY created_at DESC')) {
+        if (normalized.startsWith('SELECT * FROM bookmarks WHERE is_deleted = 1 ORDER BY created_at DESC')
+            || normalized.startsWith('SELECT id, title, url, description, folder_id, sort_order, is_deleted, created_at, updated_at FROM bookmarks WHERE is_deleted = 1 ORDER BY created_at DESC')) {
             return {
                 results: this.bookmarks
                     .filter((item) => item.is_deleted === 1)
-                    .sort((a, b) => b.created_at.localeCompare(a.created_at)) as T[],
+                    .sort((a, b) => compareBinary(b.created_at, a.created_at)) as T[],
             };
         }
 
+        // Folders read with the public column list. This branch must be checked
+        // BEFORE the narrower startsWith() forms below, and must itself
+        // distinguish the plain list from the /api/search LIKE query: the real
+        // queries share this prefix, so an earlier generic branch would shadow
+        // the LIKE filter entirely (previously the case — the filter was dead
+        // code and search-by-folder-name silently returned every folder).
         if (normalized.startsWith('SELECT id, name, parent_id, sort_order, is_deleted, created_at, updated_at FROM folders WHERE is_deleted = 0')) {
+            let results = this.folders.filter((item) => item.is_deleted === 0);
+            if (normalized.includes('name LIKE ? ESCAPE')) {
+                const matcher = sqliteLikeToRegExp(String(bindings[0]));
+                results = results.filter((item) => matcher.test(item.name));
+                return {
+                    results: results
+                        .sort((a, b) => (a.sort_order - b.sort_order) || compareBinary(a.name, b.name))
+                        .slice(0, 50) as T[],
+                };
+            }
             return {
-                results: this.folders
-                    .filter((item) => item.is_deleted === 0)
-                    .sort((a, b) => (a.sort_order - b.sort_order) || a.name.localeCompare(b.name)) as T[],
+                results: results
+                    .sort((a, b) => (a.sort_order - b.sort_order) || compareBinary(a.name, b.name)) as T[],
             };
         }
 
+        // Bookmarks read with the public column list. Like the folders branch
+        // above, the real /api/search and /api/data queries share this prefix,
+        // so this must come first and dispatch on the actual WHERE/ORDER BY:
+        //   - /api/search  : three LIKE terms, ORDER BY sort_order, created_at DESC
+        //   - /api/data    : folder scope (IS NULL or = ?), ORDER BY sort_order, created_at ASC
+        // Previously a generic branch matched first and always sorted ASC, so
+        // the DESC ordering branch below was dead and search returned
+        // oldest-first while production returns newest-first.
         if (normalized.startsWith('SELECT id, title, url, description, folder_id, sort_order, is_deleted, created_at, updated_at FROM bookmarks WHERE is_deleted = 0')) {
             let results = this.bookmarks.filter((item) => item.is_deleted === 0);
+
             if (normalized.includes('title LIKE ? ESCAPE')) {
-                const likePattern = String(bindings[0]);
-                const term = likePattern.slice(1, -1)
-                    .replace(/\\%/g, '%')
-                    .replace(/\\_/g, '_')
-                    .replace(/\\\\/g, '\\');
-                results = results.filter((item) => item.title.includes(term) || item.url.includes(term) || (item.description || '').includes(term));
+                // title, url and description are each bound the same pattern.
+                const matcher = sqliteLikeToRegExp(String(bindings[0]));
+                results = results.filter((item) => matcher.test(item.title)
+                    || matcher.test(item.url)
+                    || matcher.test(item.description || ''));
             } else if (normalized.includes('folder_id IS NULL')) {
                 results = results.filter((item) => item.folder_id === null);
             } else if (normalized.includes('folder_id = ?')) {
                 results = results.filter((item) => item.folder_id === Number(bindings[0]));
             }
+
+            const descending = /created_at DESC/.test(normalized);
             return {
-                results: results.sort((a, b) => (a.sort_order - b.sort_order) || a.created_at.localeCompare(b.created_at)).slice(0, 50) as T[],
+                results: results
+                    .sort((a, b) => (a.sort_order - b.sort_order)
+                        || (descending
+                            ? compareBinary(b.created_at, a.created_at)
+                            : compareBinary(a.created_at, b.created_at)))
+                    .slice(0, 50) as T[],
             };
         }
 
@@ -365,42 +459,13 @@ export class MockD1Database {
             };
         }
 
-        if (normalized.includes('FROM folders WHERE is_deleted = 0 AND name LIKE ? ESCAPE')) {
-            const likePattern = String(bindings[0]);
-            const term = likePattern.slice(1, -1)
-                .replace(/\\%/g, '%')
-                .replace(/\\_/g, '_')
-                .replace(/\\\\/g, '\\');
-            return {
-                results: this.folders
-                    .filter((item) => item.is_deleted === 0 && item.name.includes(term))
-                    .sort((a, b) => (a.sort_order - b.sort_order) || a.name.localeCompare(b.name))
-                    .slice(0, 50) as T[],
-            };
-        }
-
-        if (normalized.startsWith('SELECT * FROM folders WHERE is_deleted = 0')) {
+        if (normalized.startsWith('SELECT * FROM folders WHERE is_deleted = 0')
+            || normalized.startsWith('SELECT id, name, parent_id FROM folders WHERE is_deleted = 0')) {
             if (this.snapshotShouldFail) {
                 throw new Error('Simulated D1 folder snapshot failure');
             }
             return {
                 results: this.folders.filter((item) => item.is_deleted === 0) as T[],
-            };
-        }
-
-        if (normalized.includes('LIKE ? ESCAPE') && normalized.includes('title LIKE ? ESCAPE')) {
-            // Extract the search term from the LIKE pattern, unescaping \% and \_
-            const likePattern = String(bindings[0]);
-            const term = likePattern.slice(1, -1) // strip leading/trailing %
-                .replace(/\\%/g, '%')
-                .replace(/\\_/g, '_')
-                .replace(/\\\\/g, '\\');
-            return {
-                results: this.bookmarks
-                    .filter((item) => item.is_deleted === 0
-                        && (item.title.includes(term) || item.url.includes(term)))
-                    .sort((a, b) => (a.sort_order - b.sort_order) || b.created_at.localeCompare(a.created_at))
-                    .slice(0, 50) as T[],
             };
         }
 
@@ -533,6 +598,8 @@ export class MockD1Database {
                     && item.parent_id === toNullableNumber(bindings[3])
                     && item.is_deleted === 0);
                 if (exists) return { success: true, meta: { changes: 0 } };
+            } else {
+                this.assertActiveSiblingNameUnique(folderName, parentId);
             }
             const id = this.folderId++;
             const now = new Date().toISOString();
@@ -646,6 +713,7 @@ export class MockD1Database {
                 && (!requiresDeletedState || folder!.is_deleted === 1)
                 && (!requiresActiveParent || parent === null || parent.is_deleted === 0);
 
+            let triggerAwareChanges = 0;
             if (canChange && folder) {
                 if (nextDeletedState === 1 && folder.is_deleted === 0) {
                     // Mirror the production trigger: deletion follows the tree
@@ -653,17 +721,30 @@ export class MockD1Database {
                     // deletes bookmarks in every affected folder.
                     const subtreeIds = this.collectFolderSubtreeIds(folder.id, 0);
                     const subtreeSet = new Set(subtreeIds);
+                    let affectedRows = 0;
                     this.folders.forEach((item) => {
-                        if (subtreeSet.has(item.id)) item.is_deleted = 1;
+                        if (subtreeSet.has(item.id) && item.is_deleted === 0) {
+                            item.is_deleted = 1;
+                            affectedRows += 1;
+                        }
                     });
                     this.bookmarks.forEach((item) => {
-                        if (item.folder_id !== null && subtreeSet.has(item.folder_id)) item.is_deleted = 1;
+                        if (item.folder_id !== null && subtreeSet.has(item.folder_id) && item.is_deleted === 0) {
+                            item.is_deleted = 1;
+                            affectedRows += 1;
+                        }
                     });
+                    // Each affected row triggers an AFTER UPDATE timestamp write, matching D1 meta.changes.
+                    triggerAwareChanges = Math.max(2, affectedRows * 2);
                 } else {
+                    if (nextDeletedState === 0) {
+                        this.assertActiveSiblingNameUnique(folder.name, folder.parent_id, folder.id);
+                    }
                     folder.is_deleted = nextDeletedState;
+                    triggerAwareChanges = 2;
                 }
             }
-            return { success: true, meta: { changes: canChange ? 1 : 0 } };
+            return { success: true, meta: { changes: triggerAwareChanges } };
         }
 
         if (normalized.startsWith('UPDATE folders SET sort_order = ? WHERE id = ?')) {
@@ -676,35 +757,48 @@ export class MockD1Database {
             if (folder) {
                 folder.sort_order = Number(bindings[0]);
             }
-            return { success: true, meta: { changes: folder ? 1 : 0 } };
+            return { success: true, meta: { changes: folder ? 2 : 0 } };
         }
 
         if (normalized.startsWith('UPDATE folders SET name = ?, parent_id = ? WHERE id = ?')) {
             const requireActive = normalized.includes('AND is_deleted = 0');
             const folder = this.folders.find((item) => item.id === Number(bindings[2]) && (!requireActive || item.is_deleted === 0));
             if (folder) {
-                folder.name = String(bindings[0]);
-                folder.parent_id = toNullableNumber(bindings[1]);
+                const nextName = String(bindings[0]);
+                const nextParentId = toNullableNumber(bindings[1]);
+                if (folder.is_deleted === 0) {
+                    this.assertActiveSiblingNameUnique(nextName, nextParentId, folder.id);
+                }
+                folder.name = nextName;
+                folder.parent_id = nextParentId;
             }
-            return { success: true, meta: { changes: folder ? 1 : 0 } };
+            return { success: true, meta: { changes: folder ? 2 : 0 } };
         }
 
         if (normalized.startsWith('UPDATE folders SET name = ? WHERE id = ?')) {
             const requireActive = normalized.includes('AND is_deleted = 0');
             const folder = this.folders.find((item) => item.id === Number(bindings[1]) && (!requireActive || item.is_deleted === 0));
             if (folder) {
-                folder.name = String(bindings[0]);
+                const nextName = String(bindings[0]);
+                if (folder.is_deleted === 0) {
+                    this.assertActiveSiblingNameUnique(nextName, folder.parent_id, folder.id);
+                }
+                folder.name = nextName;
             }
-            return { success: true, meta: { changes: folder ? 1 : 0 } };
+            return { success: true, meta: { changes: folder ? 2 : 0 } };
         }
 
         if (normalized.startsWith('UPDATE folders SET parent_id = ? WHERE id = ?')) {
             const requireActive = normalized.includes('AND is_deleted = 0');
             const folder = this.folders.find((item) => item.id === Number(bindings[1]) && (!requireActive || item.is_deleted === 0));
             if (folder) {
-                folder.parent_id = toNullableNumber(bindings[0]);
+                const nextParentId = toNullableNumber(bindings[0]);
+                if (folder.is_deleted === 0) {
+                    this.assertActiveSiblingNameUnique(folder.name, nextParentId, folder.id);
+                }
+                folder.parent_id = nextParentId;
             }
-            return { success: true, meta: { changes: folder ? 1 : 0 } };
+            return { success: true, meta: { changes: folder ? 2 : 0 } };
         }
 
         if (normalized.startsWith('UPDATE bookmarks SET is_deleted =')
@@ -726,7 +820,7 @@ export class MockD1Database {
                     changes += 1;
                 }
             });
-            return { success: true, meta: { changes } };
+            return { success: true, meta: { changes: changes * 2 } };
         }
 
         if (normalized.startsWith('UPDATE bookmarks SET is_deleted = 1 WHERE id = ?')) {
@@ -736,7 +830,7 @@ export class MockD1Database {
             if (canDelete && bookmark) {
                 bookmark.is_deleted = 1;
             }
-            return { success: true, meta: { changes: canDelete ? 1 : 0 } };
+            return { success: true, meta: { changes: canDelete ? 2 : 0 } };
         }
 
         if (normalized.startsWith('UPDATE bookmarks SET is_deleted = 0 WHERE id = ?')) {
@@ -752,7 +846,7 @@ export class MockD1Database {
             if (canRestore && bookmark) {
                 bookmark.is_deleted = 0;
             }
-            return { success: true, meta: { changes: canRestore ? 1 : 0 } };
+            return { success: true, meta: { changes: canRestore ? 2 : 0 } };
         }
 
         if (normalized.startsWith('UPDATE bookmarks SET sort_order = ? WHERE id = ?')) {
@@ -765,7 +859,7 @@ export class MockD1Database {
             if (bookmark) {
                 bookmark.sort_order = Number(bindings[0]);
             }
-            return { success: true, meta: { changes: bookmark ? 1 : 0 } };
+            return { success: true, meta: { changes: bookmark ? 2 : 0 } };
         }
 
         if (normalized.startsWith('UPDATE bookmarks SET')) {
@@ -782,7 +876,7 @@ export class MockD1Database {
                     if (clause === 'folder_id = ?') bookmark.folder_id = toNullableNumber(bindings[index]);
                 });
             }
-            return { success: true, meta: { changes: bookmark ? 1 : 0 } };
+            return { success: true, meta: { changes: bookmark ? 2 : 0 } };
         }
 
         if (normalized.startsWith('DELETE FROM folders WHERE is_deleted = 1')) {
@@ -863,6 +957,18 @@ export class MockD1Database {
         }
 
         throw new Error(`Unsupported run() SQL: ${normalized}`);
+    }
+
+    private assertActiveSiblingNameUnique(name: string, parentId: number | null, excludeId?: number) {
+        const conflict = this.folders.some((item) =>
+            item.is_deleted === 0
+            && item.id !== excludeId
+            && item.parent_id === parentId
+            && item.name === name
+        );
+        if (conflict) {
+            throw new Error("UNIQUE constraint failed: index 'idx_folders_active_sibling_name'");
+        }
     }
 
     private collectFolderSubtreeIds(folderId: number, deletedState?: number) {

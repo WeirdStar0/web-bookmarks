@@ -66,6 +66,9 @@ async runAndRefresh(fn, { refreshTrash = false } = {}) {
             await this.loadTrash();
         }
         await this.loadData();
+        if (this.currentView === 'home' && this.searchQuery && this.searchQuery.trim()) {
+            this.scheduleSearch();
+        }
     });
 },
 
@@ -78,6 +81,12 @@ closeModal(property) {
     this[property] = false;
     this.selectorOpen = false;
     this.selectorQuery = '';
+    if (property === 'showConfirmModal') {
+        const onCancel = this.confirmCancelCallback;
+        this.confirmCallback = null;
+        this.confirmCancelCallback = null;
+        if (onCancel) onCancel();
+    }
     const previous = this._modalReturnFocus;
     this._modalReturnFocus = null;
     if (previous && previous.isConnected) {

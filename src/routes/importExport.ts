@@ -236,7 +236,7 @@ export function registerImportExportRoutes(app: ApiApp) {
         let folderSnapshot: Map<string, number>;
         try {
             const { results: snapshotRows } = await c.env.DB.prepare(
-                'SELECT * FROM folders WHERE is_deleted = 0'
+                'SELECT id, name, parent_id FROM folders WHERE is_deleted = 0'
             ).all<{ id: number; name: string; parent_id: number | null }>();
             folderSnapshot = new Map(
                 snapshotRows.map((row) => [folderKey(row.name, row.parent_id), row.id])
@@ -519,14 +519,31 @@ export function registerImportExportRoutes(app: ApiApp) {
             importedBookmarks++;
         }
 
+        const newFolders = planFolders.filter((folder) => folder.isNew && !folder.isFailed);
+        const folderLevels: PlanFolder[][] = [];
+        {
+            const resolvedTempIds = new Set<string>(
+                planFolders.filter((folder) => !folder.isNew && !folder.isFailed).map((folder) => folder.tempId),
+            );
+            let remaining = [...newFolders];
+            while (remaining.length > 0) {
+                const level = remaining.filter(
+                    (folder) => folder.parentTempId === null || resolvedTempIds.has(folder.parentTempId),
+                );
+                if (level.length === 0) break;
+                folderLevels.push(level);
+                for (const folder of level) resolvedTempIds.add(folder.tempId);
+                const levelSet = new Set(level);
+                remaining = remaining.filter((folder) => !levelSet.has(folder));
+            }
+        }
+
         const estimatedDedupQueries = Math.ceil(candidateUrls.length / IMPORT_DEDUP_QUERY_CHUNK);
-        const estimatedFolderBatchCalls = planFolders.some((folder) => folder.isNew && !folder.isFailed) ? 1 : 0;
-        const estimatedLinkBatchCalls = planFolders.some((folder) => folder.isNew && !folder.isFailed && folder.parentTempId !== null) ? 1 : 0;
+        const estimatedFolderBatchCalls = folderLevels.length;
         const estimatedBookmarkBatchCalls = Math.ceil(planBookmarks.length / IMPORT_BOOKMARK_BATCH_SIZE);
         const estimatedDbCalls = 1
             + estimatedDedupQueries
             + estimatedFolderBatchCalls
-            + estimatedLinkBatchCalls
             + estimatedBookmarkBatchCalls;
         if (estimatedDbCalls > IMPORT_DB_CALL_BUDGET) {
             return c.json({
@@ -563,10 +580,9 @@ export function registerImportExportRoutes(app: ApiApp) {
             }
         }
 
-        const newFolders = planFolders.filter((folder) => folder.isNew && !folder.isFailed);
         const MAX_SEQUENTIAL_FOLDER_FALLBACK = 10;
-        const createFoldersSequentially = async () => {
-            for (const folder of newFolders) {
+        const createFoldersSequentially = async (foldersToCreate: PlanFolder[]) => {
+            for (const folder of foldersToCreate) {
                 if (tempIdToRealIdMap.has(folder.tempId)) continue;
                 const realParentId = folder.parentTempId === null ? null : tempIdToRealIdMap.get(folder.parentTempId);
                 if (folder.parentTempId !== null && realParentId === undefined) {
@@ -598,83 +614,59 @@ export function registerImportExportRoutes(app: ApiApp) {
             }
         };
 
-        // 阶段一：全部新文件夹按计划顺序入库。父级已在库中（含根级）的候选
-        // 直接绑定最终位置；父级同属本批次的候选先以根级身份插入，阶段二统一
-        // 回填 parent_id（此时所有真实 ID 均已确定）。
-        const chainedFolderIds = new Set<string>();
-        const pass1Statements = newFolders.map((folder) => {
-            const knownParentId = folder.parentTempId === null
-                ? null
-                : tempIdToRealIdMap.get(folder.parentTempId);
-            if (knownParentId === undefined) {
-                chainedFolderIds.add(folder.tempId);
-                return c.env.DB.prepare(
-                    'INSERT INTO folders (name, parent_id) SELECT ?, NULL WHERE NOT EXISTS (SELECT 1 FROM folders WHERE name = ? AND parent_id IS NULL AND is_deleted = 0)'
-                ).bind(folder.name, folder.name);
-            }
-            return c.env.DB.prepare(
-                'INSERT INTO folders (name, parent_id) SELECT ?, ? WHERE NOT EXISTS (SELECT 1 FROM folders WHERE name = ? AND parent_id IS ? AND is_deleted = 0)'
-            ).bind(folder.name, knownParentId, folder.name, knownParentId);
-        });
-
-        let pass1Results: D1Result[] | null = null;
-        if (pass1Statements.length > 0) {
-            try {
-                pass1Results = await c.env.DB.batch(pass1Statements);
-            } catch (batchErr: unknown) {
-                console.error('Folder batch import failed:', batchErr);
-                if (newFolders.length > MAX_SEQUENTIAL_FOLDER_FALLBACK) {
-                    return c.json(err(ErrCode.SERVER_ERROR, 'Import failed: could not write folders'), 500);
-                }
-                await createFoldersSequentially();
-            }
-        }
-
-        if (pass1Results) {
-            for (let i = 0; i < newFolders.length; i++) {
-                const folder = newFolders[i];
-                const changes = Number(pass1Results[i]?.meta.changes ?? pass1Results[i]?.meta.rows_written ?? 0);
-                if (changes > 0) {
-                    tempIdToRealIdMap.set(folder.tempId, pass1Results[i]!.meta.last_row_id as number);
-                } else if (chainedFolderIds.has(folder.tempId)) {
-                    // 链式候选的根级重名只可能来自并发写入（其最终父级在此刻
-                    // 才刚刚创建）。保守起见按失败处理并让子节点级联跳过，而
-                    // 不是错误地复用同名根文件夹。
-                    failures.push({ type: 'folder', name: folder.name, error: '创建文件夹失败' });
+        // 按父子拓扑层级逐层批量插入新文件夹，使每个新文件夹从插入瞬间起就持有真实
+        // parent_id，避免不同父目录下的同名子目录先临时插入根级时在唯一索引上撞名。
+        for (const level of folderLevels) {
+            const writableFolders: { folder: PlanFolder; realParentId: number | null }[] = [];
+            for (const folder of level) {
+                const realParentId = folder.parentTempId === null
+                    ? null
+                    : tempIdToRealIdMap.get(folder.parentTempId);
+                if (folder.parentTempId !== null && realParentId === undefined) {
+                    failures.push({ type: 'folder', name: folder.name, error: '父文件夹创建失败，级联跳过' });
                     tempIdToRealIdMap.set(folder.tempId, undefined);
                     importedFolders--;
-                } else {
-                    // 并发导入抢先创建了同一文件夹：回读真实 ID。
-                    const knownParentId = folder.parentTempId === null
-                        ? null
-                        : tempIdToRealIdMap.get(folder.parentTempId) ?? null;
-                    const existing = await c.env.DB.prepare(
-                        'SELECT id FROM folders WHERE name = ? AND parent_id IS ? AND is_deleted = 0'
-                    ).bind(folder.name, knownParentId).first<{ id: number }>();
-                    if (!existing) throw new Error('Folder deduplication result was not found');
-                    tempIdToRealIdMap.set(folder.tempId, existing.id);
-                    importedFolders--;
-                    skippedFolders++;
+                    continue;
                 }
+                writableFolders.push({ folder, realParentId: realParentId ?? null });
             }
-        }
 
-        // 阶段二：回填链式文件夹的父子关系（单次批量）。
-        const linkStatements = newFolders
-            .filter((folder) => chainedFolderIds.has(folder.tempId))
-            .map((folder) => {
-                const realId = tempIdToRealIdMap.get(folder.tempId);
-                const realParentId = folder.parentTempId === null ? undefined : tempIdToRealIdMap.get(folder.parentTempId);
-                if (typeof realId !== 'number' || typeof realParentId !== 'number') return null;
-                return c.env.DB.prepare('UPDATE folders SET parent_id = ? WHERE id = ?').bind(realParentId, realId);
-            })
-            .filter((statement): statement is D1PreparedStatement => statement !== null);
-        if (linkStatements.length > 0) {
+            if (writableFolders.length === 0) continue;
+
+            const statements = writableFolders.map(({ folder, realParentId }) =>
+                c.env.DB.prepare(
+                    'INSERT INTO folders (name, parent_id) SELECT ?, ? WHERE NOT EXISTS (SELECT 1 FROM folders WHERE name = ? AND parent_id IS ? AND is_deleted = 0)'
+                ).bind(folder.name, realParentId, folder.name, realParentId),
+            );
+
+            let batchResults: D1Result[] | null = null;
             try {
-                await c.env.DB.batch(linkStatements);
-            } catch (linkErr: unknown) {
-                console.error('Folder link batch failed:', linkErr);
-                return c.json(err(ErrCode.SERVER_ERROR, 'Import failed: could not link folders'), 500);
+                batchResults = await c.env.DB.batch(statements);
+            } catch (batchErr: unknown) {
+                console.error('Folder batch import failed:', batchErr);
+                if (writableFolders.length > MAX_SEQUENTIAL_FOLDER_FALLBACK) {
+                    return c.json(err(ErrCode.SERVER_ERROR, 'Import failed: could not write folders'), 500);
+                }
+                await createFoldersSequentially(writableFolders.map((entry) => entry.folder));
+            }
+
+            if (batchResults) {
+                for (let i = 0; i < writableFolders.length; i++) {
+                    const { folder, realParentId } = writableFolders[i];
+                    const changes = Number(batchResults[i]?.meta.changes ?? batchResults[i]?.meta.rows_written ?? 0);
+                    if (changes > 0) {
+                        tempIdToRealIdMap.set(folder.tempId, batchResults[i]!.meta.last_row_id as number);
+                    } else {
+                        // 并发导入抢先创建了同一文件夹：回读真实 ID。
+                        const existing = await c.env.DB.prepare(
+                            'SELECT id FROM folders WHERE name = ? AND parent_id IS ? AND is_deleted = 0'
+                        ).bind(folder.name, realParentId).first<{ id: number }>();
+                        if (!existing) throw new Error('Folder deduplication result was not found');
+                        tempIdToRealIdMap.set(folder.tempId, existing.id);
+                        importedFolders--;
+                        skippedFolders++;
+                    }
+                }
             }
         }
 

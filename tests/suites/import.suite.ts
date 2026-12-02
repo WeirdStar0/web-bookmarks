@@ -58,4 +58,57 @@ describe('import', () => {
         expect(html).toContain('Programming');
         expect(html).toContain('https://example.org');
     });
+
+    it('imports sibling-named nested folders under different parents and same-named parent/child folders', async () => {
+        const cookie = await login(env);
+        const importHtml = `<!DOCTYPE NETSCAPE-Bookmark-file-1>
+<DL><p>
+    <DT><H3>Work</H3>
+    <DL><p>
+        <DT><H3>Docs</H3>
+        <DL><p>
+            <DT><A HREF="https://work.example.org">Work Doc</A>
+        </DL><p>
+    </DL><p>
+    <DT><H3>Study</H3>
+    <DL><p>
+        <DT><H3>Docs</H3>
+        <DL><p>
+            <DT><A HREF="https://study.example.org">Study Doc</A>
+        </DL><p>
+    </DL><p>
+    <DT><H3>Archive</H3>
+    <DL><p>
+        <DT><H3>Archive</H3>
+        <DL><p>
+            <DT><A HREF="https://archive.example.org">Archive Item</A>
+        </DL><p>
+    </DL><p>
+</DL><p>`;
+
+        const importResponse = await app.fetch(new Request('https://example.com/api/import', {
+            method: 'POST',
+            headers: {
+                Cookie: cookie,
+                Origin: 'https://example.com',
+            },
+            body: importHtml,
+        }), env);
+
+        expect(importResponse.status).toBe(200);
+        const result = await importResponse.json() as { imported: { folders: number; bookmarks: number }; failures?: unknown[] };
+        expect(result.imported).toEqual({ folders: 6, bookmarks: 3 });
+        expect(result.failures).toBeUndefined();
+
+        const db = env.DB as unknown as MockD1Database;
+        const work = db.folders.find((f) => f.name === 'Work' && f.parent_id === null);
+        const study = db.folders.find((f) => f.name === 'Study' && f.parent_id === null);
+        const archiveRoot = db.folders.find((f) => f.name === 'Archive' && f.parent_id === null);
+        expect(work).toBeDefined();
+        expect(study).toBeDefined();
+        expect(archiveRoot).toBeDefined();
+        expect(db.folders.find((f) => f.name === 'Docs' && f.parent_id === work!.id)).toBeDefined();
+        expect(db.folders.find((f) => f.name === 'Docs' && f.parent_id === study!.id)).toBeDefined();
+        expect(db.folders.find((f) => f.name === 'Archive' && f.parent_id === archiveRoot!.id)).toBeDefined();
+    });
 });
