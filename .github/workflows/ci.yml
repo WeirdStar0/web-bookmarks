@@ -34,6 +34,9 @@ jobs:
       - name: Run project quality gate
         run: npm run check
 
+      - name: Fail on generated-asset drift
+        run: git diff --exit-code -- src/templates/appAsset.ts src/templates/appCssAsset.ts src/templates/vendorAsset.ts
+
       - name: Verify local production bindings
         run: node scripts/check_production_config.js
 
@@ -68,6 +71,9 @@ jobs:
         env:
           NODE_PATH: /tmp/playwright-runner/node_modules
         run: /tmp/playwright-runner/node_modules/.bin/playwright test --config=playwright.config.cjs
+
+      - name: Run real D1 API smoke test
+        run: npm run test:d1-smoke
 
   production-config:
     name: Verify production deployment configuration

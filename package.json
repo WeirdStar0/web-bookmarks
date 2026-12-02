@@ -11,7 +11,7 @@
     "build:app-css": "node scripts/build_app_css.js",
     "build:vendor-asset": "node scripts/build_vendor_asset.js",
     "build": "npm run build:app-asset && npm run build:app-css && npm run build:vendor-asset && tsc --noEmit",
-    "check": "npm run build && npm run lint && npm test && npm run check:migrations && npm run test:deploy-config && npm run check:extension",
+    "check": "npm run check:assets && npm run build && npm run lint && npm test && npm run check:migrations && npm run check:schema && npm run test:deploy-config && npm run check:extension",
     "dev": "wrangler dev src/index.ts",
     "predev": "npm run build:app-asset && npm run build:app-css && npm run build:vendor-asset",
     "db:init:local": "wrangler d1 execute DB --local --file=./schema.sql",
@@ -24,10 +24,13 @@
     "verify:remote-migrations": "node scripts/check_remote_d1_migrations.js",
     "verify:remote-pepper": "node scripts/check_remote_password_pepper.js",
     "test:deploy-config": "node scripts/test_production_config.js",
+    "test:d1-smoke": "node scripts/smoke_d1_api.js",
     "deploy": "npm run db:migrate:remote && wrangler deploy",
     "predeploy": "npm run check && npm run deploy:check",
     "lint": "eslint \"src/**/*.ts\" \"extension/*.js\"",
     "check:migrations": "node scripts/check_migration_files.js",
+    "check:schema": "node scripts/check_schema_integrity.js",
+    "check:assets": "node scripts/check_generated_assets.js",
     "i18n:extension": "node scripts/sync_extension_locale_keys.js",
     "build:ext": "node scripts/build_extensions.js",
     "test:ext": "node scripts/test_extension_pending_queue.js",
@@ -51,8 +54,7 @@
   "devDependencies": {
     "@alpinejs/collapse": "~3.17.2",
     "@alpinejs/csp": "~3.17.2",
-    "@cloudflare/vitest-pool-workers": "^0.11.1",
-    "@cloudflare/workers-types": "^4.20251121.0",
+    "@cloudflare/workers-types": "^5.20261129.1",
     "@types/node": "^24.10.1",
     "@typescript-eslint/eslint-plugin": "^8.54.0",
     "@typescript-eslint/parser": "^8.54.0",
@@ -61,6 +63,6 @@
     "tailwindcss": "^3.4.17",
     "typescript": "^5.9.3",
     "vitest": "^3.2.4",
-    "wrangler": "^4.50.0"
+    "wrangler": "^4.170.0"
   }
 }

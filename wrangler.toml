@@ -1,21 +1,17 @@
 name = "web-bookmarks"
-compatibility_date = "2026-09-10"
+compatibility_date = "2026-11-29"
 main = "src/index.ts"
 
 [observability]
 enabled = true
+redact_query_string = true
 
 [observability.logs]
 enabled = true
-# The repository currently locks Wrangler 4.56.0, which does not understand
-# observability.redact_query_string. Keep invocation logs off so search query
-# strings cannot be persisted in request URLs. Custom console logs remain on.
-invocation_logs = false
+invocation_logs = true
 head_sampling_rate = 1
 
 [observability.traces]
-# Traces can also contain request URLs. Re-enable only after Wrangler is upgraded
-# to a release that accepts observability.redact_query_string and CI confirms it.
 enabled = false
 
 # 环境变量 - 在 Cloudflare Dashboard 中配置这些变量
